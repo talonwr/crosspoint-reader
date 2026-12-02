@@ -521,21 +521,15 @@ def extract_kerning_fonttools(font_path, codepoints, ppem, pnum_subs=None):
     # Collect raw kerning values in font design units
     raw_kern = {}  # (left_glyph_name, right_glyph_name) -> design_units
 
-    # 1. Legacy kern table
-    if 'kern' in font:
-        for subtable in font['kern'].kernTables:
-            if hasattr(subtable, 'kernTable'):
-                for (lg, rg), val in subtable.kernTable.items():
-                    if lg in glyph_to_cp and rg in glyph_to_cp:
-                        raw_kern[(lg, rg)] = raw_kern.get((lg, rg), 0) + val
-
-    # 2. GPOS 'kern' feature
+    # 1. GPOS 'kern' feature
+    has_gpos_kern = False
     if 'GPOS' in font:
         gpos = font['GPOS'].table
         kern_lookup_indices = set()
         if gpos.FeatureList:
             for fr in gpos.FeatureList.FeatureRecord:
                 if fr.FeatureTag == 'kern':
+                    has_gpos_kern = True
                     kern_lookup_indices.update(fr.Feature.LookupListIndex)
         for li in kern_lookup_indices:
             lookup = gpos.LookupList.Lookup[li]
@@ -546,6 +540,16 @@ def extract_kerning_fonttools(font_path, codepoints, ppem, pnum_subs=None):
                     actual = st.ExtSubTable
                 if hasattr(actual, 'Format'):
                     _extract_pairpos_subtable(actual, glyph_to_cp, raw_kern)
+
+    # 2. Legacy kern table, only when GPOS has no kern feature. Fonts such as
+    # DejaVu Sans ship the same pairs in both; HarfBuzz uses only GPOS then,
+    # and summing both would apply every pair twice.
+    if 'kern' in font and not has_gpos_kern:
+        for subtable in font['kern'].kernTables:
+            if hasattr(subtable, 'kernTable'):
+                for (lg, rg), val in subtable.kernTable.items():
+                    if lg in glyph_to_cp and rg in glyph_to_cp:
+                        raw_kern[(lg, rg)] = raw_kern.get((lg, rg), 0) + val
 
     font.close()
 
