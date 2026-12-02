@@ -263,6 +263,12 @@ bool isTableStructuralTag(const char* name) {
   return strcmp(name, "table") == 0 || strcmp(name, "tr") == 0 || strcmp(name, "td") == 0 || strcmp(name, "th") == 0;
 }
 
+// Elements that stay in the running text, so an id on them marks a word, not a block.
+bool isInlineAnchorElement(const char* name) {
+  return !isHeaderOrBlock(name) && !isTableStructuralTag(name) && strcmp(name, "hr") != 0 &&
+         !matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS));
+}
+
 void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) {
   if (css.hasDirection()) {
     entry.hasDirection = true;
@@ -473,6 +479,15 @@ void ChapterHtmlSlimParser::flushPendingAnchor() {
   pendingAnchorId.clear();
 }
 
+// Records inline anchors whose word never reached a line (e.g. an empty <a id> at the block end).
+void ChapterHtmlSlimParser::flushPendingInlineAnchors() {
+  for (auto& [wordIndex, id] : pendingInlineAnchors) {
+    currentPageInlineAnchors.emplace_back(anchorData.size(), currentPageNextY);
+    anchorData.push_back({std::move(id), static_cast<uint16_t>(completedPageCount)});
+  }
+  pendingInlineAnchors.clear();
+}
+
 void ChapterHtmlSlimParser::emitCurrentPage() {
   // Open boxes are sliced at the page break and continue on the next page.
   for (BoxScope& box : boxScopes) {
@@ -481,6 +496,7 @@ void ChapterHtmlSlimParser::emitCurrentPage() {
     box.top = box.bottom = -1;
   }
   completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
+  currentPageInlineAnchors.clear();
   recentLineCount = 0;
   keepWithNextLines = 0;
   paragraphLinesOnPage = 0;
@@ -964,6 +980,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, cons
     LOG_ERR("EHP", "OOM: ParsedText");
     layoutOom = true;  // parseStep() turns this into ParseStatus::Error
   }
+  flushPendingInlineAnchors();
   wordsExtractedInBlock = 0;
   listItemBulletOnly = false;
 }
@@ -1533,7 +1550,14 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
         idAttr = idValue;
         const bool isTocAnchor =
             std::find(self->tocAnchors.begin(), self->tocAnchors.end(), idValue) != self->tocAnchors.end();
-        if (isTocAnchor || (!isNonNavigableInlineElement(name) && self->anchorData.size() < MAX_ANCHORS_PER_CHAPTER)) {
+        const size_t anchorCount = self->anchorData.size() + self->pendingInlineAnchors.size();
+        if (!isTocAnchor && !isNonNavigableInlineElement(name) && anchorCount < MAX_ANCHORS_PER_CHAPTER &&
+            self->currentTextBlock && self->tableDepth == 0 && isInlineAnchorElement(name)) {
+          // An inline id points into the running text: it takes the page of the line that shows
+          // the next word, not the page where the paragraph ends.
+          const int wordIndex = self->wordsExtractedInBlock + static_cast<int>(self->currentTextBlock->size());
+          self->pendingInlineAnchors.emplace_back(wordIndex, idValue);
+        } else if (isTocAnchor || (!isNonNavigableInlineElement(name) && anchorCount < MAX_ANCHORS_PER_CHAPTER)) {
           // Flush a displaced anchor before overwriting. Consecutive non-block elements
           // (e.g. <aside id="fn1">text</aside><aside id="fn2">) with no intervening block
           // never trigger startNewTextBlock, so fn1 gets silently overwritten. That leaves
@@ -1763,6 +1787,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     }
     self->pushBlockStyle(tableCellBlockStyle);
     self->insideTableCell = true;
+    self->flushPendingInlineAnchors();
     self->wordsExtractedInBlock = 0;
     self->flushPendingAnchor();
     self->pushBlockTextStyleEntry(cssStyle);
@@ -2508,6 +2533,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       LOG_ERR("EHP", "OOM: text block for character data");
       return;
     }
+    self->flushPendingInlineAnchors();
     self->wordsExtractedInBlock = 0;
   }
 
@@ -2911,6 +2937,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     if (!self->currentTextBlock) {
       LOG_ERR("EHP", "OOM: text block after table");
     }
+    self->flushPendingInlineAnchors();
     self->wordsExtractedInBlock = 0;
   }
 
@@ -3332,10 +3359,19 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
     }
   }
 
+  std::vector<std::pair<size_t, int16_t>> carriedAnchors;
+  if (carry > 0) {
+    for (const auto& anchor : currentPageInlineAnchors) {
+      if (anchor.second >= carriedTop) carriedAnchors.emplace_back(anchor.first, anchor.second - carriedTop);
+    }
+  }
+
   setCurrentPageVisibleOffset(visibleOffset);
   emitCurrentPage();
   completedPageCount++;
   if (stopRequested) return;
+  for (const auto& anchor : carriedAnchors) anchorData[anchor.first].second = static_cast<uint16_t>(completedPageCount);
+  currentPageInlineAnchors = std::move(carriedAnchors);
   currentPage = std::move(nextPage);
   currentPageNextY = 0;
   currentPageVisibleOffsetSet = false;
@@ -3389,6 +3425,15 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     ++footnoteIt;
   }
   pendingFootnotes.erase(pendingFootnotes.begin(), footnoteIt);
+  size_t placedAnchors = 0;
+  while (placedAnchors < pendingInlineAnchors.size() &&
+         pendingInlineAnchors[placedAnchors].first < wordsExtractedInBlock) {
+    currentPageInlineAnchors.emplace_back(anchorData.size(), currentPageNextY);
+    anchorData.push_back(
+        {std::move(pendingInlineAnchors[placedAnchors].second), static_cast<uint16_t>(completedPageCount)});
+    ++placedAnchors;
+  }
+  pendingInlineAnchors.erase(pendingInlineAnchors.begin(), pendingInlineAnchors.begin() + placedAnchors);
 
   // Apply horizontal left inset (margin + padding) as x position offset
   const int16_t xOffset = line->getBlockStyle().leftInset();
@@ -3471,6 +3516,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
       }
       pendingFootnotes.clear();
     }
+    flushPendingInlineAnchors();
 
     if (!paragraphEnd) return;
 

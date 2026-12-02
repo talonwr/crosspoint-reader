@@ -215,7 +215,14 @@ class ChapterHtmlSlimParser {
   // anchors needs ~28 KB contiguous, and a failed allocation aborts).
   int completedPageCount = 0;
   std::deque<std::pair<std::string, uint16_t>> anchorData;
-  std::string pendingAnchorId;          // deferred until after previous text block is flushed
+  std::string pendingAnchorId;  // deferred until after previous text block is flushed
+  // Ids on inline elements, keyed by the block index of the next word. They are recorded when
+  // that word's line is placed, so an id inside a long paragraph gets the page where its text
+  // starts, not the page where the paragraph ends.
+  std::vector<std::pair<int, std::string>> pendingInlineAnchors;  // <wordIndex, id>
+  // Inline anchors recorded on the current page: <anchorData index, line y>. Lines carried to
+  // the next page take their anchors with them.
+  std::vector<std::pair<size_t, int16_t>> currentPageInlineAnchors;
   std::vector<std::string> tocAnchors;  // the list of anchors that are TOC chapter boundaries
   uint16_t xpathParagraphIndex = 0;
   uint16_t xpathListItemIndex = 0;
@@ -258,6 +265,7 @@ class ChapterHtmlSlimParser {
   void updateEffectiveInlineStyle();
   void startNewTextBlock(const BlockStyle& blockStyle, bool paragraphEnd = true);
   void flushPendingAnchor();
+  void flushPendingInlineAnchors();
   void completeCurrentPage();
   void emitCurrentPage();
   void noteContent(int top, int bottom);

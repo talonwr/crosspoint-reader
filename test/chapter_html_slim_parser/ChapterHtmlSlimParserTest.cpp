@@ -618,6 +618,100 @@ TEST_F(ChapterPageBreakTest, ContainerBreaksOnceBeforeItsFirstChild) {
   EXPECT_EQ(pages, 1u);
 }
 
+class ChapterAnchorPageTest : public ChapterHtmlSlimParserTest {
+ protected:
+  // Page index of the first page whose lines contain `word`, or -1.
+  int firstPageWith(const std::vector<std::vector<std::string>>& pageWords, const std::string& word) const {
+    for (size_t page = 0; page < pageWords.size(); ++page) {
+      if (std::find(pageWords[page].begin(), pageWords[page].end(), word) != pageWords[page].end()) {
+        return static_cast<int>(page);
+      }
+    }
+    return -1;
+  }
+
+  std::vector<std::vector<std::string>> parseBody(const std::string& body) {
+    const std::string html = "<html><body>" + body + "</body></html>";
+    const ScopedTempDir tempDir;
+    filepath = (tempDir.path() / "anchors.xhtml").string();
+    {
+      HalFile file;
+      EXPECT_TRUE(file.open(filepath.c_str(), "wb"));
+      EXPECT_EQ(file.write(html.data(), html.size()), html.size());
+    }
+    std::vector<std::vector<std::string>> pageWords;
+    parser.completePageFn = [&](std::unique_ptr<Page> page, auto, auto, auto) {
+      pageWords.emplace_back();
+      for (const auto& element : page->elements) {
+        if (element->getTag() != TAG_PageLine) continue;
+        const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+        for (uint16_t i = 0; i < block.wordCount(); ++i) pageWords.back().emplace_back(block.wordText(i));
+      }
+    };
+    parser.viewportWidth = 160;
+    parser.viewportHeight = 64;
+    EXPECT_TRUE(parser.parseAndBuildPages());
+    return pageWords;
+  }
+
+  int anchorPage(const std::string& id) const {
+    for (const auto& [anchorId, page] : parser.getAnchors()) {
+      if (anchorId == id) return page;
+    }
+    return -1;
+  }
+
+  static std::string words(const char* prefix, const int count) {
+    std::string text;
+    for (int i = 0; i < count; ++i) text += std::string(prefix) + std::to_string(i) + " ";
+    return text;
+  }
+};
+
+TEST_F(ChapterAnchorPageTest, InlineAnchorInLongParagraphPointsToItsFirstPage) {
+  // A footnote body that spans pages, with its id on an inline <a> (common in
+  // converted EPUBs): following the note link must land where the note starts.
+  const auto pageWords = parseBody("<p>" + words("lead", 40) + "</p><p>" + words("mid", 7) +
+                                   "<a id=\"fn1\">noteStart</a> " + words("note", 80) + "</p><p>tail</p>");
+  const int notePage = firstPageWith(pageWords, "noteStart");
+  ASSERT_GT(notePage, 0);
+  ASSERT_GT(firstPageWith(pageWords, "note79"), notePage);
+  EXPECT_EQ(anchorPage("fn1"), notePage);
+}
+
+TEST_F(ChapterAnchorPageTest, InlineAnchorInLastParagraphPointsToItsFirstPage) {
+  const auto pageWords =
+      parseBody("<p>" + words("lead", 40) + "</p><p><a id=\"fn2\">noteStart</a> " + words("note", 80) + "</p>");
+  const int notePage = firstPageWith(pageWords, "noteStart");
+  ASSERT_GT(notePage, 0);
+  ASSERT_GT(firstPageWith(pageWords, "note79"), notePage);
+  EXPECT_EQ(anchorPage("fn2"), notePage);
+}
+
+TEST_F(ChapterAnchorPageTest, BlockAnchorStillPointsToItsFirstPage) {
+  const auto pageWords =
+      parseBody("<p>" + words("lead", 40) + "</p><p id=\"fn3\">noteStart " + words("note", 80) + "</p><p>tail</p>");
+  const int notePage = firstPageWith(pageWords, "noteStart");
+  ASSERT_GT(notePage, 0);
+  EXPECT_EQ(anchorPage("fn3"), notePage);
+}
+
+TEST_F(ChapterAnchorPageTest, InlineAnchorOnEveryLineMatchesItsWordPage) {
+  // Anchors after every few words: each one must resolve to the page showing the word after it,
+  // including words on lines that move to the next page to avoid widows and orphans.
+  std::string body = "<p>";
+  for (int i = 0; i < 60; ++i) {
+    body += "<a id=\"a" + std::to_string(i) + "\">w" + std::to_string(i) + "</a> filler ";
+  }
+  body += "</p>";
+  const auto pageWords = parseBody(body);
+  ASSERT_GT(pageWords.size(), 2u);
+  for (int i = 0; i < 60; ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(anchorPage("a" + std::to_string(i)), firstPageWith(pageWords, "w" + std::to_string(i)));
+  }
+}
+
 class ChapterBlockDecorationTest : public ChapterHtmlSlimParserTest {
  protected:
   std::vector<std::unique_ptr<Page>> pages;
