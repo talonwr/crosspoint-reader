@@ -108,6 +108,9 @@ rules: a version byte (the CSS cache version), a face count, then per face the
 family hash (u32), flags (bit 0 bold, bit 1 italic), and a length-prefixed (u8)
 source path inside the EPUB.
 
+CSS cache version 21 keeps the same layout but rebuilds styles because lengths
+with unsupported units (such as `vh`) are now ignored instead of read as pixels.
+
 ### Version 75
 
 Version 75 shapes Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,

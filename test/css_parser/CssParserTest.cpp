@@ -323,6 +323,30 @@ TEST_F(CssParserTest, ParsesFontSizeUnitsAndKeywords) {
   EXPECT_FALSE(parser.resolveStyle("p", "bad").hasFontSize());
 }
 
+TEST_F(CssParserTest, IgnoresLengthsWithUnsupportedUnits) {
+  CssParser parser(cachePath());
+  ASSERT_EQ(loadCss(parser,
+                    "img.full { width: 100%; height: 100vh; margin-top: 2vw; }\n"
+                    "img.px { width: 50px; height: 40px; margin-top: 0; }\n"),
+            CssParser::ParseResult::Complete);
+
+  const CssStyle full = parser.resolveStyle("img", "full");
+  EXPECT_TRUE(full.hasImageWidth());
+  EXPECT_EQ(full.imageWidth.unit, CssUnit::Percent);
+  EXPECT_FALSE(full.hasImageHeight());
+  EXPECT_FLOAT_EQ(full.marginTop.value, 0.0f);
+
+  const CssStyle px = parser.resolveStyle("img", "px");
+  EXPECT_FLOAT_EQ(px.imageWidth.value, 50.0f);
+  EXPECT_FLOAT_EQ(px.imageHeight.value, 40.0f);
+  EXPECT_EQ(px.imageHeight.unit, CssUnit::Pixels);
+  EXPECT_TRUE(px.hasMarginTop());
+
+  const CssStyle inlineStyle = CssParser::parseInlineStyle("height: 100vh; width: 12PX");
+  EXPECT_FALSE(inlineStyle.hasImageHeight());
+  EXPECT_FLOAT_EQ(inlineStyle.imageWidth.value, 12.0f);
+}
+
 TEST_F(CssParserTest, MatchesIdAndCompoundClassSelectors) {
   CssParser parser(cachePath());
   ASSERT_EQ(loadCss(parser,

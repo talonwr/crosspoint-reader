@@ -70,7 +70,7 @@ class CssParser {
   };
 
   // Bump when CSS cache format or rules change; section caches are invalidated when this changes
-  static constexpr uint8_t CSS_CACHE_VERSION = 20;
+  static constexpr uint8_t CSS_CACHE_VERSION = 21;
 
   explicit CssParser(std::string cachePath) : cachePath(std::move(cachePath)) {}
   ~CssParser() = default;
@@ -264,6 +264,6 @@ class CssParser {
   static CssTextDecoration interpretDecoration(std::string_view val);
   static CssLength interpretLength(std::string_view val);
   static bool tryInterpretFontSize(std::string_view val, CssLength& out);
-  /** Returns true only when a numeric length was parsed (e.g. 2em, 50%). False for auto/inherit/initial. */
+  /** True only for a number with a supported unit (px, em, rem, pt, %). False for auto or vh. */
   static bool tryInterpretLength(std::string_view val, CssLength& out);
 };

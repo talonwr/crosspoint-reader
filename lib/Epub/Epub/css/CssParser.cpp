@@ -905,6 +905,10 @@ bool CssParser::tryInterpretLength(std::string_view val, CssLength& out) {
     unit = CssUnit::Points;
   } else if (unitPart == "%") {
     unit = CssUnit::Percent;
+  } else if (!unitPart.empty() && !iequalsAscii(unitPart, "px")) {
+    // Unsupported units such as vh/vw must not be read as pixels.
+    out = CssLength{};
+    return false;
   }
 
   out = CssLength{numericValue, unit};
