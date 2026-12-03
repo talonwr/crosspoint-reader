@@ -3,8 +3,6 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 
-#include <algorithm>
-
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
@@ -25,14 +23,13 @@ void EpubReaderFootnoteSelectActivity::buildFootnoteLinks() {
   footnoteLinks.clear();
   footnoteLinks.reserve(page->footnotes.size());
 
-  // Match each footnote entry to its PageLink on this page. Footnote links
-  // and footnote entries share the same href, so we can cross-reference them.
+  // Match each footnote entry to its PageLink on this page by href. Each link
+  // is used once, so repeated hrefs select successive links.
+  uint32_t claimed = 0;
   for (const auto& footnote : page->footnotes) {
-    const auto link = std::find_if(page->links.begin(), page->links.end(), [&footnote](const PageLink& candidate) {
-      return strcmp(candidate.href, footnote.href) == 0;
-    });
-    if (link != page->links.end()) {
-      footnoteLinks.push_back({&*link, &footnote});
+    const int linkIndex = claimLinkForHref(page->links, footnote.href, claimed);
+    if (linkIndex >= 0) {
+      footnoteLinks.push_back({&page->links[linkIndex], &footnote});
     }
   }
 }

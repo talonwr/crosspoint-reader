@@ -129,6 +129,7 @@ class Page {
   static constexpr uint16_t MAX_FOOTNOTES_PER_PAGE = 16;
   std::vector<PageLink> links;
   static constexpr uint16_t MAX_LINKS_PER_PAGE = 32;
+  static_assert(MAX_LINKS_PER_PAGE <= 32, "claimLinkForHref tracks links in a 32-bit mask");
 
   // Zero-based visible-codepoint offset where this page starts. Not part of the serialized page
   // body (it lives in the section's visible-offset LUT); Section::loadPage* fills it in from the

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 
 #include "FootnoteEntry.h"
 
@@ -23,3 +25,19 @@ struct PageLink {
            pageY < y + height + slop;
   }
 };
+
+// Returns the index of the first link with this href whose bit is not yet set
+// in claimed, and sets that bit; -1 if none. Links that share an href (such as
+// a list of links to one chapter) then each go to their own footnote entry.
+// Only the first 32 links can be claimed; Page caps links at 32.
+inline int claimLinkForHref(const std::vector<PageLink>& links, const char* href, uint32_t& claimed) {
+  const size_t count = std::min<size_t>(links.size(), 32);
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t bit = uint32_t{1} << i;
+    if ((claimed & bit) == 0 && strcmp(links[i].href, href) == 0) {
+      claimed |= bit;
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
